@@ -5,9 +5,12 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const graphicsPresets = require('./ui/graphics-presets');
+const DEFAULT_PLAYER_NAME = 'Sparkplug';
 
 // key, the page it is on in the game, label, choices (labels; the first value of `values` pairs with each), default
 const SCHEMA = [
+    { key: 'skipintro', group: 'Startup', label: 'Skip intro', choices: ['Off', 'On'], def: 'Off', values: ['0', '1'] },
     { key: 'display', group: 'Display', label: 'Display mode', choices: ['Windowed', 'Fullscreen'], def: 'Windowed', values: ['0', '1'] },
     { key: 'resolution', group: 'Display', label: 'Resolution', choices: ['480p', '720p', '1080p', '1440p', '2160p'], def: '720p', values: ['0.667', '1', '1.5', '2', '3'] },
     { key: 'vsync', group: 'Display', label: 'Vertical sync', choices: ['On', 'Off'], def: 'Off', values: ['1', '0'] },
@@ -15,6 +18,7 @@ const SCHEMA = [
     // one game window over two or three side-by-side monitors of the same height, or one Surround / Eyefinity display
     // that wide (PS3RECOMP_VK_SPAN, libs/video rsx_multiscreen.h): wider view, HUD and menus on the middle screen.
     // Launcher only (the game's Display page is full); the port reads it at start (pc_settings.h pcs_screens).
+    { key: 'fov', group: 'Display', label: 'Field of view', choices: ['50%', '60%', '70%', '80%', '90%', '100% (Original)', '110%', '120%', '130%', '140%', '150%'], def: '100% (Original)', alias: { original: '100% (Original)', '100%': '100% (Original)' }, values: ['0.5', '0.6', '0.7', '0.8', '0.9', '1', '1.1', '1.2', '1.3', '1.4', '1.5'] },
     { key: 'screens', group: 'Display', label: 'Screens (dual / triple monitors)', choices: ['Single', 'Dual', 'Triple'], def: 'Single', values: ['1', '2', '3'] },
     { key: 'framerate', group: 'Display', label: 'Frame rate', choices: ['30 FPS', '45 FPS', '60 FPS', '80 FPS', '120 FPS', '144 FPS', '180 FPS'], def: '30 FPS', values: ['30', '45', '60', '80', '120', '144', '180'], alias: { variable: '60 FPS', '60fps': '60 FPS' } },
     { key: 'fsrmode', group: 'Upscaling', label: 'Upscaler', choices: ['FSR 1', 'FSR 3.1'], def: 'FSR 1', values: ['1', '3'] },
@@ -35,24 +39,41 @@ const SCHEMA = [
     { key: 'lod', group: 'Graphics', label: 'Level of detail / draw distance', choices: ['Lowest', 'Low', 'Original', 'High', 'Ultra'], def: 'Original',
       values: ['2', '1', '', '-1', '-2'] },
     { key: 'lighting', group: 'Graphics', label: 'Fidelity', choices: ['Original', 'Enhanced'], def: 'Enhanced' },
+    { key: 'visualstyle', group: 'Graphics', label: 'Visual style (Enhanced)', choices: ['Standard', 'Cartoon'], def: 'Standard' },
+    { key: 'nature', group: 'Graphics', label: 'Nature preview: wind, clouds and terrain details (Enhanced, restart)', choices: ['Off', 'On'], def: 'Off', values: ['0', '1'] },
+    { key: 'cockpitmotion', group: 'Graphics', label: 'Cockpit head movement (Enhanced only)', choices: ['Off', 'Subtle', 'Natural'], def: 'Natural', values: ['0', '0.4', '1'] },
+    { key: 'tireflex', group: 'Graphics', label: 'Tire flex: contact patch, sidewalls and landings (Enhanced, restart)', choices: ['Off', 'On'], def: 'Off', values: ['0', '1'] },
+    { key: 'terrainmacro', group: 'Graphics', label: 'Terrain macro variation (Enhanced, restart)', choices: ['Off', 'On'], def: 'Off', values: ['0', '1'] },
+    { key: 'puddles', group: 'Graphics', label: 'Procedural puddle accumulation (Enhanced, restart)', choices: ['Off', 'On'], def: 'Off', values: ['0', '1'] },
+    { key: 'cloudshadows', group: 'Graphics', label: 'Dynamic cloud shadows (Enhanced, restart)', choices: ['Off', 'On'], def: 'Off', values: ['0', '1'] },
+    { key: 'giquality', group: 'Graphics', label: 'Global illumination (Enhanced, restart)', choices: ['Off', 'Standard', 'High'], def: 'Standard', values: ['0', '1', '2'] },
+    { key: 'terrainblend', group: 'Graphics', label: 'Advanced terrain material blending (Enhanced, restart)', choices: ['Off', 'On'], def: 'Off', values: ['0', '1'] },
     // Off skips the game's own shadow casters (port rsx_shadow_off.h, MSPR_NO_SHADOWS). Shown only with Fidelity Original
     // (launcher ui/app.js; the game's page: port pc_settings.h pcs_row_hidden). Not posted while hidden, so its value is kept.
     { key: 'shadows', group: 'Graphics', label: 'Shadows', choices: ['On', 'Off'], def: 'On', values: ['0', '1'] },
     // the game's button prompts as key caps of the player's keys (port pc_prompts.h); Auto: keys unless a gamepad or wheel is connected
     { key: 'prompts', group: 'Graphics', label: 'Button prompts', choices: ['Keyboard', 'Controller', 'Auto'], def: 'Keyboard', values: ['keyboard', 'controller', 'auto'] },
+    { key: 'nohud', group: 'Graphics', label: 'Hide race HUD', choices: ['Off', 'On'], def: 'Off', values: ['0', '1'] },
     // Volumetric fog (port rsx_vk_scenefx.h RSX_FX_VOLFOG, read at start). Saved as chosen; the game applies it only with
     // Fidelity Enhanced (pc_settings.h pcs_row_unused), and its own page is the Effects page (pc_pages.h).
     { key: 'volfog', group: 'Graphics', label: 'Volumetric fog (Enhanced only)', choices: ['Off', 'On'], def: 'Off', values: ['0', '1'] },
-    // Wheel ruts (port rsx_ruts.h RSX_FX_RUTS, read at start): only where the game lays its own tyre tracks. As volfog: Enhanced only.
-    { key: 'ruts', group: 'Graphics', label: 'Wheel ruts (Enhanced only)', choices: ['Off', 'On'], def: 'Off', values: ['0', '1'] },
+    { key: 'headlights', group: 'Graphics', label: 'Headlights at start (Enhanced only)', choices: ['Off', 'On'], def: 'On', values: ['0', '1'] },
+    { key: 'weatherfog', group: 'Graphics', label: 'Weather fog preview (Enhanced only)', choices: ['Off', 'On'], def: 'Off', values: ['0', '1'] },
+    { key: 'weather', group: 'Graphics', label: 'Enhanced weather (Free Play / multiplayer)', choices: ['Off', 'On'], def: 'Off' },
+    { key: 'snowgeometry', group: 'Graphics', label: 'Snow geometry (Enhanced weather)', choices: ['Off', 'On'], def: 'On', values: ['0', '1'] },
+    { key: 'rainpreview', group: 'Graphics', label: 'Rain preview (Enhanced only)', choices: ['Off', 'Light', 'Heavy'], def: 'Off' },
+    { key: 'detailnormals', group: 'Graphics', label: 'Detail normal maps (Enhanced only)', choices: ['Off', 'On'], def: 'Off', values: ['0', '1'] },
+    // Tessellation, ruts and banks with native suspension contact; restart required.
+    { key: 'ruts', group: 'Graphics', label: 'Terrain deformation (experimental, Enhanced only)',
+      choices: ['Off', 'Low', 'High', 'Ultra'], def: 'Off', values: ['0', 'low', 'high', 'ultra'], alias: { on: 'High', '1': 'High' } },
     // Effects quality (port rsx_vk_scenefx.h RSX_FX_QUALITY): Light drops AO and light shafts, Minimal also the sun contact shadows.
     { key: 'fxquality', group: 'Graphics', label: 'Effects quality (Enhanced only)', choices: ['Full', 'Light', 'Minimal'], def: 'Full', values: ['0', '1', '2'] },
     // Extra particles (port rsx_particles.h RSX_FX_PARTICLES, read at start): dust, mud clods and spray from the wheels, an
     // added layer over the Enhanced scene. High by default; Fidelity Original never draws them (port pc_settings.h pcs_row_unused).
     { key: 'particles', group: 'Graphics', label: 'Extra particles (Enhanced only)', choices: ['Off', 'Low', 'High'], def: 'High', values: ['0', '1', '2'] },
     // Performance (the game's Performance page, port pc_pages.h): opt-in savings for small GPUs and handhelds. Each default is
-    // today's look and sets nothing; nothing here is chosen for the player (the Low-end button in ui/app.js only fills the
-    // page). Variables and measured effects: docs/SETTINGS.md, port pc_settings.h.
+    // today's look and sets nothing until changed manually or through a graphics preset.
+    // Variables and measured effects: docs/SETTINGS.md, port pc_settings.h.
     { key: 'shadowq', group: 'Performance', label: 'Shadow quality', choices: ['High', 'Medium', 'Low'], def: 'High', values: ['', '4096', '3072'] },
     { key: 'texq', group: 'Performance', label: 'Texture quality', choices: ['Full', 'Half', 'Quarter'], def: 'Full', values: ['', '1', '2'] },
     { key: 'fxdensity', group: 'Performance', label: 'Effects density', choices: ['Full', 'Reduced', 'Low', 'Minimal'], def: 'Full', values: ['', '0.6', '0.35', '0.3'] },
@@ -86,7 +107,8 @@ const SCHEMA = [
 const ACTIONS = [
     ['accelerate', 'W, 2'], ['brake', 'S, 1'], ['steerleft', 'A'], ['steerright', 'D'], ['handbrake', 'Space'],
     ['cross', 'Enter, Ctrl'], ['square', 'Q'], ['triangle', 'E'], ['circle', 'X'], ['l1', 'none'], ['r1', 'none'],
-    ['start', 'P'], ['select', 'C'],
+    ['start', 'P'], ['select', 'C'], ['wipers', 'V', 'Wiper mode (Auto / On / Off)'],
+    ['headlights', 'H', 'Headlights (On / Off)'],
 ];
 const KEY_NAMES = new Set(('Space Enter Tab Ctrl Shift Backspace Left Right Up Down Insert Delete Home End PageUp PageDown ' +
     'CapsLock Pause NumLock ScrollLock NumPlus NumMinus NumMultiply NumDivide NumDecimal Semicolon Equals Comma Minus ' +
@@ -105,7 +127,7 @@ function parseBinding(text) {
 // Player name ("playername = <name>"): the name other players see in network play. The game used the PSN online ID;
 // the port turns this line into PS3_NP_ONLINE_ID and PS3_USER_NAME at start (port pc_settings.h pcs_player_name,
 // pcs_player_env). The same rules as a PSN online ID and as the port: 3 to 16 letters, digits, '-' or '_', starting
-// with a letter. Empty = no name (the game's defaults).
+// with a letter. Empty uses the launcher default, Sparkplug.
 const PLAYER_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{2,15}$/;
 // text -> { name } (trimmed; '' for none) or { error }
 function checkPlayerName(text) {
@@ -244,21 +266,48 @@ function load(playDir) {
     const keys = {};
     for (const [a, def] of ACTIONS) keys[a] = map['key.' + a] != null ? map['key.' + a] : def;
     const cfg = readCfg(path.join(playDir, 'motorstorm.cfg'));
+    // The in-game settings writer owns settings.ini. Keep this launcher opt-in
+    // in motorstorm.cfg so changing game controls does not discard it.
+    values.weather = cfg.MSPR_WEATHER_ENABLED === '1' ? 'On' : 'Off';
+    values.snowgeometry = cfg.MSPR_SNOW_GEOMETRY === '0' ? 'Off' : 'On';
+    values.tireflex = cfg.MSPR_TIRE_FLEX === '1' ? 'On' : 'Off';
+    values.terrainmacro = cfg.MSPR_TERRAIN_MACRO === '1' ? 'On' : 'Off';
+    values.giquality = cfg.RSX_FX_GI_QUALITY === '0' ? 'Off' : cfg.RSX_FX_GI_QUALITY === '2' ? 'High' : 'Standard';
+    values.terrainblend = cfg.MSPR_TERRAIN_BLEND === '1' ? 'On' : 'Off';
+    values.cloudshadows = cfg.MSPR_CLOUD_SHADOWS === '1' ? 'On' : 'Off';
+    values.puddles = cfg.MSPR_PUDDLES === '1' ? 'On' : 'Off';
+    // Launcher-only preference: the native PC Settings writer must not erase it.
+    values.cockpitmotion = cfg.MSPR_COCKPIT_MOTION === '0' ? 'Off' : cfg.MSPR_COCKPIT_MOTION === '0.4' ? 'Subtle' : 'Natural';
     const missing = {
         fsrmode: fs.existsSync(path.join(cfg.RSX_FSR3_DIR || playDir, 'amd_fidelityfx_loader_vk.dll')) ? null : 'FSR 3.1 needs AMD\'s DLLs (installed with the game)',
         framegen: fs.existsSync(path.join(cfg.RSX_FSR3_DIR || playDir, 'amd_fidelityfx_framegeneration_vk.dll')) ? null : 'On needs AMD\'s frame generation DLL (installed with the game); Light works without it',
         textures: fs.existsSync(path.join(playDir, 'textures', 'pack')) ? null : 'no HD pack yet (HD textures page)',
         pbr: fs.existsSync(path.join(playDir, 'textures', 'pack')) ? null : 'needs an HD pack with PBR maps',
     };
-    const playerName = map.playername != null ? map.playername.trim() : '';
-    return { values, keys, schema: SCHEMA, actions: ACTIONS, missing, file: ini, migrated, pcmenu: fs.existsSync(path.join(playDir, 'pcmenu', 'pcmenu.json')),
+    const playerName = (map.playername != null ? map.playername.trim() : '') || DEFAULT_PLAYER_NAME;
+    return { values, keys, graphicsPreset: graphicsPresets.detect(values, cfg.MSPR_GRAPHICS_PRESET), schema: SCHEMA, actions: ACTIONS, missing, file: ini, migrated, pcmenu: fs.existsSync(path.join(playDir, 'pcmenu', 'pcmenu.json')),
              playerName, playerNameError: checkPlayerName(playerName).error || null };
+}
+
+function playerNameEnv(env, name) {
+    const checked = checkPlayerName(name);
+    const effective = checked.name || DEFAULT_PLAYER_NAME;
+    for (const key of ['PS3_NP_ONLINE_ID', 'PS3_USER_NAME']) if (!env[key]) env[key] = effective;
+    return env;
 }
 
 // values: { key: label }, keys: { action: "W, 2" }, playerName (undefined: unchanged; '' removes it) -> settings.ini;
 // returns an error text or null (nothing is written then)
-function save(playDir, values = {}, keys = {}, playerName) {
+function save(playDir, values = {}, keys = {}, playerName, graphicsPreset) {
     const patch = {};
+    const cfgPatch = {};
+    if (graphicsPreset !== undefined) {
+        if (!graphicsPresets.names.includes(graphicsPreset)) return 'Unknown graphics preset.';
+        values = { ...values, ...(graphicsPresets.values(graphicsPreset) || {}) };
+        cfgPatch.MSPR_GRAPHICS_PRESET = graphicsPreset;
+    } else if (Object.keys(values).some(key => graphicsPresets.keys.includes(key))) {
+        cfgPatch.MSPR_GRAPHICS_PRESET = 'Custom';
+    }
     if (playerName !== undefined) {
         const p = checkPlayerName(playerName);
         if (p.error) return p.error;
@@ -268,7 +317,34 @@ function save(playDir, values = {}, keys = {}, playerName) {
         const s = SCHEMA.find(x => x.key === k);
         const label = s && labelFor(s, v);
         if (!label) return `Unknown setting ${k} = ${v}`;
-        patch[k] = label;
+        if (k === 'weather') {
+            cfgPatch.MSPR_WEATHER_ENABLED = label === 'On' ? '1' : '0';
+            patch[k] = null;
+        } else if (k === 'snowgeometry') {
+            cfgPatch.MSPR_SNOW_GEOMETRY = s.values[s.choices.indexOf(label)];
+            patch[k] = null;
+        } else if (k === 'cockpitmotion') {
+            cfgPatch.MSPR_COCKPIT_MOTION = s.values[s.choices.indexOf(label)];
+            patch[k] = null;
+        } else if (k === 'tireflex') {
+            cfgPatch.MSPR_TIRE_FLEX = s.values[s.choices.indexOf(label)];
+            patch[k] = null;
+        } else if (k === 'terrainmacro') {
+            cfgPatch.MSPR_TERRAIN_MACRO = s.values[s.choices.indexOf(label)];
+            patch[k] = null;
+        } else if (k === 'giquality') {
+            cfgPatch.RSX_FX_GI_QUALITY = s.values[s.choices.indexOf(label)];
+            patch[k] = null;
+        } else if (k === 'terrainblend') {
+            cfgPatch.MSPR_TERRAIN_BLEND = s.values[s.choices.indexOf(label)];
+            patch[k] = null;
+        } else if (k === 'cloudshadows') {
+            cfgPatch.MSPR_CLOUD_SHADOWS = s.values[s.choices.indexOf(label)];
+            patch[k] = null;
+        } else if (k === 'puddles') {
+            cfgPatch.MSPR_PUDDLES = s.values[s.choices.indexOf(label)];
+            patch[k] = null;
+        } else patch[k] = label;
     }
     for (const [a, v] of Object.entries(keys)) {
         if (!ACTIONS.some(([x]) => x === a)) return `Unknown control ${a}`;
@@ -277,7 +353,88 @@ function save(playDir, values = {}, keys = {}, playerName) {
         patch['key.' + a] = b;
     }
     writeIni(path.join(playDir, 'settings.ini'), patch);
+    if (Object.keys(cfgPatch).length) writeCfg(path.join(playDir, 'motorstorm.cfg'), cfgPatch);
     return null;
 }
 
-module.exports = { SCHEMA, ACTIONS, load, save, readCfg, writeCfg, readIni, writeIni, parseBinding, migrate, checkPlayerName, EXPERIMENTAL, experimentalLoad, experimentalSave };
+// The preview is a separate opt-in, and needs the volumetric fog pass allocated at startup.
+function weatherPreviewEnv(env, values) {
+    if (values.lighting === 'Enhanced' && values.weatherfog === 'On' &&
+        (env.RSX_LIGHTING == null || env.RSX_LIGHTING === '1')) {
+        env.MSPR_WEATHER_FOG_PREVIEW = '1';
+        env.RSX_FX_VOLFOG = '1';
+        if (env.RSX_FX_DYNLIGHTS == null) env.RSX_FX_DYNLIGHTS = '1';
+        if (env.RSX_FX_AFTER_WATER == null) env.RSX_FX_AFTER_WATER = '1';
+    } else env.MSPR_WEATHER_FOG_PREVIEW = '0';
+    return env;
+}
+
+function weatherEnv(env, values) {
+    if (values.lighting === 'Enhanced' && values.weather === 'On' &&
+        (env.RSX_LIGHTING == null || env.RSX_LIGHTING === '1') &&
+        (env.MSPR_WEATHER_ENABLED == null || env.MSPR_WEATHER_ENABLED === '1')) {
+        env.MSPR_WEATHER_ENABLED = '1';
+        if (env.MSPR_SNOW_GEOMETRY == null) env.MSPR_SNOW_GEOMETRY = values.snowgeometry === 'Off' ? '0' : '1';
+        if (env.RSX_FX_AFTER_WATER == null) env.RSX_FX_AFTER_WATER = '1';
+    } else { env.MSPR_WEATHER_ENABLED = '0'; env.MSPR_SNOW_GEOMETRY = '0'; }
+    return env;
+}
+
+function rainPreviewEnv(env, values) {
+    const level = values.rainpreview === 'Light' ? '1' : values.rainpreview === 'Heavy' ? '2' : '0';
+    if (values.lighting === 'Enhanced' && level !== '0' &&
+        (env.RSX_LIGHTING == null || env.RSX_LIGHTING === '1') &&
+        (env.MSPR_RAIN_EXPERIMENT == null || env.MSPR_RAIN_EXPERIMENT === '1' || env.MSPR_RAIN_EXPERIMENT === '2')) {
+        if (env.MSPR_RAIN_EXPERIMENT == null) env.MSPR_RAIN_EXPERIMENT = level;
+        if (env.RSX_FX_VOLFOG == null) env.RSX_FX_VOLFOG = '1';
+        if (env.RSX_FX_AFTER_WATER == null) env.RSX_FX_AFTER_WATER = '1';
+        if (env.RSX_FX_PARTICLES == null) env.RSX_FX_PARTICLES = '2';
+    } else env.MSPR_RAIN_EXPERIMENT = '0';
+    return env;
+}
+
+function detailNormalEnv(env, values, playDir) {
+    if (values.lighting === 'Enhanced' && values.detailnormals === 'On' &&
+        (env.RSX_LIGHTING == null || env.RSX_LIGHTING === '1') &&
+        (env.RSX_DETAIL_NORMALS == null || env.RSX_DETAIL_NORMALS === '1')) {
+        env.RSX_DETAIL_NORMALS = '1';
+        if (env.RSX_DETAIL_NORMAL_MAP == null)
+            env.RSX_DETAIL_NORMAL_MAP = path.join(playDir, 'MotorStorm', 'enhanced', 'detail-grit-normal-v1.dds');
+        if (env.RSX_DETAIL_NORMAL_FP == null)
+            env.RSX_DETAIL_NORMAL_FP = 'd2e41b712ec32d60,e4f5161e13ba8513,a77741e5a04a8d59,3dcf71e03872d82f,92abda299f06f3d1,cae0784eedc217eb';
+        if (env.RSX_DETAIL_NORMAL_STRENGTH == null) env.RSX_DETAIL_NORMAL_STRENGTH = '0.35';
+        if (env.RSX_DETAIL_NORMAL_REPEAT == null) env.RSX_DETAIL_NORMAL_REPEAT = '8';
+    } else env.RSX_DETAIL_NORMALS = '0';
+    return env;
+}
+
+function ensureDetailNormalAsset(env, playDir, bundledAsset = path.join(__dirname, 'assets', 'enhanced', 'detail-grit-normal-v1.dds')) {
+    const target = path.join(playDir, 'MotorStorm', 'enhanced', 'detail-grit-normal-v1.dds');
+    if (env.RSX_DETAIL_NORMALS !== '1' || env.RSX_DETAIL_NORMAL_MAP !== target || fs.existsSync(target)) return;
+    // Source checkouts do not include optional raster artwork. Preserve an
+    // installed/user map; otherwise let the game start with this effect off.
+    if (!fs.existsSync(bundledAsset)) { env.RSX_DETAIL_NORMALS = '0'; return; }
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(bundledAsset, target);
+}
+
+// POM is part of Enhanced. An explicit developer override still wins there.
+function pomEnv(env, values, playDir) {
+    if (values.lighting === 'Enhanced' && (env.RSX_LIGHTING == null || env.RSX_LIGHTING === '1')) {
+        if (env.RSX_POM == null) env.RSX_POM = '1';
+        if (env.RSX_POM_PACK == null) env.RSX_POM_PACK = path.join(playDir, 'textures', 'height');
+    } else env.RSX_POM = '0';
+    return env;
+}
+
+function headlightEnv(env, values, playDir) {
+    if (values.lighting === 'Enhanced' && values.headlights !== 'Off' &&
+        (env.RSX_LIGHTING == null || env.RSX_LIGHTING === '1')) {
+        if (env.RSX_HEADLIGHTS == null) env.RSX_HEADLIGHTS = '1';
+        if (env.RSX_HEADLIGHT_TABLE == null)
+            env.RSX_HEADLIGHT_TABLE = path.join(playDir, 'textures', 'headlights', 'headlights.tsv');
+    } else env.RSX_HEADLIGHTS = '0';
+    return env;
+}
+
+module.exports = { DEFAULT_PLAYER_NAME, playerNameEnv, SCHEMA, ACTIONS, load, save, readCfg, writeCfg, readIni, writeIni, parseBinding, migrate, checkPlayerName, EXPERIMENTAL, experimentalLoad, experimentalSave, weatherPreviewEnv, weatherEnv, rainPreviewEnv, detailNormalEnv, ensureDetailNormalAsset, pomEnv, headlightEnv };

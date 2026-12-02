@@ -126,7 +126,18 @@ const noToken = (r, token = TOKEN) => assert.ok(!JSON.stringify(r).includes(toke
     r = await u.checkForUpdate({ channel: 'public', currentVersion: '0.3.0-private.1', fetchImpl: fakeFetch({ status: 200, body: [rel('v0.2.4', { repo: PUB })] }) });
     assert.strictEqual(r.status, 'none');
 
-    // ---- the channel choice: update.json, Public by default, nothing else in it
+    // The launcher stays public even when given legacy private options.
+    f = fakeFetch({ status: 200, body: [rel('v0.2.5', { repo: PUB }), rel('v9.0.0', { repo: PRIV })] });
+    r = await u.checkPublicUpdate({ channel: 'private', currentVersion: '0.2.4', token: TOKEN, fetchImpl: f });
+    assert.strictEqual(r.channel, 'public');
+    assert.strictEqual(r.update.version, '0.2.5');
+    assert.strictEqual(f.calls[0].url, `https://api.github.com/repos/${PUB}/releases?per_page=30`);
+    assert.ok(!('Authorization' in f.calls[0].opts.headers));
+    r = await u.checkPublicUpdate({ currentVersion: '0.2.4', fetchImpl: fakeFetch({ status: 401 }) });
+    assert.strictEqual(r.status, 'error');
+    assert.ok(!r.message.includes('token'));
+
+    // ---- legacy tooling preferences: the launcher no longer reads this choice
     const prefs = path.join(tmp, 'data', 'update.json');
     assert.deepStrictEqual(u.readPrefs(prefs), { channel: 'public' });
     u.writePrefs(prefs, { channel: 'private', token: TOKEN });
@@ -172,9 +183,14 @@ const noToken = (r, token = TOKEN) => assert.ok(!JSON.stringify(r).includes(toke
     const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
     for (const line of main.split(/\r?\n/).filter(l => /token/i.test(l)))
         assert.ok(!/console\.|send\(|settings\.|writeCfg|appendFile/.test(line), 'a line with the token logs or sends it: ' + line);
-    assert.match(main, /safeStorage/);
+    assert.ok(!main.includes('safeStorage'));
+    assert.match(main, /updates\.checkPublicUpdate/);
     const preload = fs.readFileSync(path.join(__dirname, 'preload.js'), 'utf8');
-    for (const c of ['update:info', 'update:channel', 'update:token', 'update:forget', 'update:check', 'update:open']) assert.ok(preload.includes(`'${c}'`), c);
+    for (const c of ['update:info', 'update:check', 'update:open']) assert.ok(preload.includes(`'${c}'`), c);
+    for (const c of ['update:channel', 'update:token', 'update:forget']) {
+        assert.ok(!preload.includes(`'${c}'`), c+' is no longer exposed');
+        assert.ok(!main.includes(`ipcMain.handle('${c}'`), c+' is no longer handled');
+    }
 
     fs.rmSync(tmp, { recursive: true, force: true });
     console.log('test_updates: all passed');

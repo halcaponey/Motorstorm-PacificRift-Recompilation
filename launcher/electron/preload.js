@@ -5,8 +5,10 @@ const { contextBridge, ipcRenderer } = require('electron');
 const CHANNELS = ['state', 'dev:install', 'settings:load', 'settings:save', 'experimental:load', 'experimental:save', 'textures:info', 'textures:collect', 'textures:collectall',
                   'textures:pack', 'textures:stop', 'game:play', 'game:stop', 'pick', 'open', 'bench:info', 'bench:run',
                   'saves:info', 'saves:scan', 'saves:keys', 'saves:import', 'saves:restore',
-                  'update:info', 'update:channel', 'update:token', 'update:forget', 'update:check', 'update:open'];
-const EVENTS = ['game', 'pack', 'svc', 'bench'];
+                  'update:info', 'update:check', 'update:open'];
+const EVENTS = ['game', 'pack', 'svc', 'bench', 'skins', 'cars'];
+CHANNELS.push('mods:lobby','cars:list','cars:set-enabled','cars:remove-many','cars:import-zips');
+CHANNELS.push('skins:vehicles','skins:paints','skins:list','skins:create','skins:load','skins:save','skins:activate','skins:disable','skins:reset', 'skins:remove', 'skins:export-zip', 'skins:import-zip','skins:open','skins:import');
 
 contextBridge.exposeInMainWorld('launcher', {
     call: (channel, ...args) => {

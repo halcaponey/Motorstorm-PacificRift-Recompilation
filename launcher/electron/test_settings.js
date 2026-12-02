@@ -6,8 +6,63 @@ const os = require('os');
 const path = require('path');
 const S = require('./settings');
 
+// Weather fog only enables its extra pass when explicitly selected under Enhanced.
+assert.deepStrictEqual(S.weatherPreviewEnv({}, { lighting: 'Enhanced', weatherfog: 'On' }),
+    { MSPR_WEATHER_FOG_PREVIEW: '1', RSX_FX_VOLFOG: '1', RSX_FX_DYNLIGHTS: '1', RSX_FX_AFTER_WATER: '1' });
+assert.strictEqual(S.weatherPreviewEnv({ RSX_FX_DYNLIGHTS: '0' },
+    { lighting: 'Enhanced', weatherfog: 'On' }).RSX_FX_DYNLIGHTS, '0');
+assert.strictEqual(S.weatherPreviewEnv({ RSX_FX_AFTER_WATER: '0' },
+    { lighting: 'Enhanced', weatherfog: 'On' }).RSX_FX_AFTER_WATER, '0');
+assert.deepStrictEqual(S.weatherPreviewEnv({}, { lighting: 'Original', weatherfog: 'On' }),
+    { MSPR_WEATHER_FOG_PREVIEW: '0' });
+assert.deepStrictEqual(S.weatherPreviewEnv({ RSX_LIGHTING: '0' }, { lighting: 'Enhanced', weatherfog: 'On' }),
+    { RSX_LIGHTING: '0', MSPR_WEATHER_FOG_PREVIEW: '0' });
+assert.deepStrictEqual(S.weatherPreviewEnv({ RSX_FX_VOLFOG: '1' }, { lighting: 'Enhanced', weatherfog: 'Off' }),
+    { MSPR_WEATHER_FOG_PREVIEW: '0', RSX_FX_VOLFOG: '1' });
+
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-settings-'));
+const weatherDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-weather-'));
+assert.strictEqual(S.load(weatherDir).values.weatherfog, 'Off');
+assert.strictEqual(S.save(weatherDir, { weatherfog: 'On' }), null);
+assert.strictEqual(S.load(weatherDir).values.weatherfog, 'On');
+assert.strictEqual(S.save(weatherDir, { weatherfog: 'Off' }), null);
+fs.unlinkSync(path.join(weatherDir, 'settings.ini'));
+fs.rmdirSync(weatherDir);
 const cfg = path.join(dir, 'motorstorm.cfg'), ini = path.join(dir, 'settings.ini');
+assert.strictEqual(S.load(dir).values.nature, 'Off');
+assert.strictEqual(S.save(dir, {nature:'On'}), null);
+assert.strictEqual(S.load(dir).values.nature, 'On');
+assert.strictEqual(S.save(dir, {nature:'Off'}), null);
+
+
+// Host accessory control uses the normal autosaved key binding path.
+assert.strictEqual(S.load(dir).keys.wipers, 'V');
+assert.ok(S.ACTIONS.some(([action, , label]) => action === 'wipers' && /Wiper mode/.test(label)));
+assert.strictEqual(S.save(dir, {}, { wipers: 'B, F7' }), null);
+assert.strictEqual(S.load(dir).keys.wipers, 'B, F7');
+assert.strictEqual(S.save(dir, { lighting: 'Enhanced' }), null);
+assert.strictEqual(S.load(dir).keys.wipers, 'B, F7', 'unrelated setting keeps the binding');
+assert.ok(S.save(dir, {}, { wipers: 'Esc' }));
+assert.strictEqual(S.load(dir).keys.wipers, 'B, F7');
+assert.strictEqual(S.save(dir, {}, { wipers: 'none' }), null);
+assert.strictEqual(S.load(dir).keys.wipers, 'none');
+fs.unlinkSync(ini);
+
+// The old rut choice migrates to the new visual mesh; all qualities survive a save.
+{
+    const terrain = S.SCHEMA.find(x => x.key === 'ruts');
+    assert.deepStrictEqual(terrain.choices, ['Off', 'Low', 'High', 'Ultra']);
+    assert.strictEqual(terrain.def, 'Off');
+    for (const legacy of ['On', 'on', '1']) {
+        fs.writeFileSync(ini, `ruts = ${legacy}\n`);
+        assert.strictEqual(S.load(dir).values.ruts, 'High');
+    }
+    for (const quality of terrain.choices) {
+        assert.strictEqual(S.save(dir, { ruts: quality }), null);
+        assert.strictEqual(S.load(dir).values.ruts, quality);
+    }
+    fs.unlinkSync(ini);
+}
 
 // migration: the old launcher's lines move to settings.ini as labels, paths stay in the cfg
 fs.writeFileSync(cfg, '# old\nRSX_FSR=quality\nRSX_FSR_MODE=3\nRSX_HDR=1\nPS3RECOMP_VK_FULLSCREEN=1\nRSX_PRESENT_INTERVAL=0\n' +
@@ -155,9 +210,12 @@ assert.ok(S.save(dir, { wheelrange: '1000 deg' }));
     for (const [bad, why] of [['ab', '3 characters'], ['abcdefghijklmnopq', '16 characters'], ['1abc', 'start with a letter'],
                               ['_abc', 'start with a letter'], ['ab c', 'only letters'], ['abc!', 'only letters'], ['Jörg', 'only letters']])
         assert.ok(S.checkPlayerName(bad).error && S.checkPlayerName(bad).error.includes(why), bad);
-    // unset: no line, empty in load, no error
+    // Unset names use Sparkplug without writing an explicit override.
     let p = S.load(pd);
-    assert.deepStrictEqual([p.playerName, p.playerNameError], ['', null]);
+    assert.deepStrictEqual([p.playerName, p.playerNameError], ['Sparkplug', null]);
+    assert.deepStrictEqual(S.playerNameEnv({}, p.playerName), { PS3_NP_ONLINE_ID:'Sparkplug', PS3_USER_NAME:'Sparkplug' });
+    assert.deepStrictEqual(S.playerNameEnv({}, 'Racer_01'), { PS3_NP_ONLINE_ID:'Racer_01', PS3_USER_NAME:'Racer_01' });
+    assert.deepStrictEqual(S.playerNameEnv({PS3_NP_ONLINE_ID:'Explicit'}, ''), { PS3_NP_ONLINE_ID:'Explicit', PS3_USER_NAME:'Sparkplug' });
     // set, beside other settings and lines the launcher does not know
     fs.writeFileSync(pini, '; the game\r\nfsr = Off\r\nfuture_key = 7\r\n');
     assert.strictEqual(S.save(pd, { fsr: 'Quality' }, {}, 'Racer_01'), null);
@@ -183,7 +241,7 @@ assert.ok(S.save(dir, { wheelrange: '1000 deg' }));
     assert.strictEqual(S.save(pd, {}, {}, '  '), null);
     text = fs.readFileSync(pini, 'utf8');
     assert.ok(!/playername/i.test(text) && text.includes('future_key = 7') && text.includes('unlocktracks = On'));
-    assert.strictEqual(S.load(pd).playerName, '');
+    assert.strictEqual(S.load(pd).playerName, 'Sparkplug');
     // a bad line written by hand: shown with its error (the game ignores it)
     fs.appendFileSync(pini, 'playername = 9lives\r\n');
     p = S.load(pd);
@@ -248,6 +306,18 @@ console.log('settings: all checks passed');
 
 // Experimental switches: environment variables in motorstorm.cfg; off removes them; other cfg lines stay
 {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-intro-'));
+    assert.strictEqual(S.load(d).values.skipintro, 'Off');
+    assert.strictEqual(S.save(d, { skipintro: 'On' }), null);
+    assert.strictEqual(S.load(d).values.skipintro, 'On');
+    assert.strictEqual(S.save(d, { skipintro: 'Off' }), null);
+    assert.strictEqual(S.load(d).values.skipintro, 'Off');
+    assert.strictEqual(S.load(d).values.nohud, 'Off');
+    assert.strictEqual(S.save(d, { nohud: 'On' }), null);
+    assert.strictEqual(S.load(d).values.nohud, 'On');
+    fs.rmSync(d, { recursive: true, force: true });
+}
+{
     const ed = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-exp-'));
     const cfgf = path.join(ed, 'motorstorm.cfg');
     S.writeCfg(cfgf, { PS3_VFS_ROOT: 'C:\game' });
@@ -263,4 +333,85 @@ console.log('settings: all checks passed');
     assert.ok(/^Unknown/.test(S.experimentalSave(ed, { nope: true })));
     fs.rmSync(ed, { recursive: true, force: true });
     console.log('experimental settings ok');
+}
+{
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-detail-normal-'));
+    assert.strictEqual(S.load(d).values.detailnormals, 'Off');
+    const original = S.detailNormalEnv({}, { lighting: 'Original', detailnormals: 'On' }, d);
+    assert.strictEqual(original.RSX_DETAIL_NORMALS, '0');
+    const off = S.detailNormalEnv({}, { lighting: 'Enhanced', detailnormals: 'Off' }, d);
+    S.ensureDetailNormalAsset(off, d);
+    assert.ok(!fs.existsSync(path.join(d, 'MotorStorm')));
+    assert.strictEqual(S.save(d, { detailnormals: 'On' }), null);
+    assert.strictEqual(S.load(d).values.detailnormals, 'On');
+    const on = S.detailNormalEnv({}, { lighting: 'Enhanced', detailnormals: 'On' }, d);
+    assert.strictEqual(on.RSX_DETAIL_NORMALS, '1');
+    const fixture = path.join(d, 'synthetic-normal.dds');
+    S.ensureDetailNormalAsset(on, d, fixture);
+    assert.strictEqual(on.RSX_DETAIL_NORMALS, '0', 'source-only checkouts can launch without optional raster artwork');
+    assert.ok(!fs.existsSync(path.join(d, 'MotorStorm')));
+    fs.writeFileSync(fixture, 'synthetic normal fixture');
+    on.RSX_DETAIL_NORMALS = '1';
+    S.ensureDetailNormalAsset(on, d, fixture);
+    assert.deepStrictEqual(fs.readFileSync(on.RSX_DETAIL_NORMAL_MAP), fs.readFileSync(fixture));
+    fs.writeFileSync(on.RSX_DETAIL_NORMAL_MAP, 'user override');
+    S.ensureDetailNormalAsset(on, d);
+    assert.strictEqual(fs.readFileSync(on.RSX_DETAIL_NORMAL_MAP, 'utf8'), 'user override');
+    const manual = S.detailNormalEnv({ RSX_DETAIL_NORMAL_STRENGTH: '0.1', RSX_DETAIL_NORMAL_MAP: 'custom.dds' }, { lighting: 'Enhanced', detailnormals: 'On' }, d);
+    assert.strictEqual(manual.RSX_DETAIL_NORMAL_STRENGTH, '0.1');
+    assert.strictEqual(manual.RSX_DETAIL_NORMAL_MAP, 'custom.dds');
+    assert.strictEqual(S.detailNormalEnv({ RSX_DETAIL_NORMALS: '0' }, { lighting: 'Enhanced', detailnormals: 'On' }, d).RSX_DETAIL_NORMALS, '0');
+    fs.rmSync(d, { recursive: true, force: true });
+    console.log('detail normal settings/assets ok');
+}
+{
+    const d=fs.mkdtempSync(path.join(os.tmpdir(),'ms-rain-'));
+    assert.strictEqual(S.load(d).values.rainpreview,'Off');
+    assert.strictEqual(S.save(d,{rainpreview:'Heavy'}),null);
+    assert.strictEqual(S.load(d).values.rainpreview,'Heavy');
+    assert.strictEqual(S.rainPreviewEnv({},{lighting:'Original',rainpreview:'Heavy'}).MSPR_RAIN_EXPERIMENT,'0');
+    assert.strictEqual(S.rainPreviewEnv({},{lighting:'Enhanced',rainpreview:'Off'}).MSPR_RAIN_EXPERIMENT,'0');
+    assert.strictEqual(S.rainPreviewEnv({},{lighting:'Enhanced',rainpreview:'Light'}).MSPR_RAIN_EXPERIMENT,'1');
+    const heavy=S.rainPreviewEnv({},{lighting:'Enhanced',rainpreview:'Heavy'});
+    assert.strictEqual(heavy.MSPR_RAIN_EXPERIMENT,'2');
+    assert.strictEqual(heavy.RSX_FX_VOLFOG,'1');
+    assert.strictEqual(heavy.RSX_FX_PARTICLES,'2');
+    assert.strictEqual(S.rainPreviewEnv({MSPR_RAIN_EXPERIMENT:'0'},{lighting:'Enhanced',rainpreview:'Heavy'}).MSPR_RAIN_EXPERIMENT,'0');
+    assert.strictEqual(S.rainPreviewEnv({RSX_LIGHTING:'0'},{lighting:'Enhanced',rainpreview:'Heavy'}).MSPR_RAIN_EXPERIMENT,'0');
+    assert.strictEqual(S.rainPreviewEnv({RSX_FX_VOLFOG:'0'},{lighting:'Enhanced',rainpreview:'Heavy'}).RSX_FX_VOLFOG,'0');
+    assert.strictEqual(S.rainPreviewEnv({RSX_FX_PARTICLES:'0'},{lighting:'Enhanced',rainpreview:'Heavy'}).RSX_FX_PARTICLES,'0');
+    fs.rmSync(d,{recursive:true,force:true});
+    console.log('rain preview settings ok');
+}
+{
+    const d=fs.mkdtempSync(path.join(os.tmpdir(),'ms-weather-'));
+    const cfg=path.join(d,'motorstorm.cfg');
+    S.writeCfg(cfg,{KEEP_ME:'yes'});
+    assert.strictEqual(S.load(d).values.weather,'Off');
+    assert.strictEqual(S.load(d).values.snowgeometry,'On');
+    assert.strictEqual(S.save(d,{snowgeometry:'Off'}),null);
+    assert.strictEqual(S.load(d).values.snowgeometry,'Off');
+    assert.strictEqual(S.save(d,{weather:'On'}),null);
+    assert.strictEqual(S.load(d).values.weather,'On');
+    assert.strictEqual(S.readCfg(cfg).MSPR_WEATHER_ENABLED,'1');
+    assert.strictEqual(S.readCfg(cfg).KEEP_ME,'yes');
+    // The game's existing writer recreates settings.ini without launcher-only
+    // rows. The opt-in must survive that ordinary in-game action.
+    fs.writeFileSync(path.join(d,'settings.ini'),'lighting = Enhanced\n');
+    assert.strictEqual(S.load(d).values.weather,'On');
+    assert.strictEqual(S.load(d).values.snowgeometry,'Off');
+    assert.strictEqual(S.weatherEnv({},{lighting:'Enhanced',weather:'On',snowgeometry:'On'}).MSPR_SNOW_GEOMETRY,'1');
+    assert.strictEqual(S.weatherEnv({},{lighting:'Enhanced',weather:'On',snowgeometry:'Off'}).MSPR_SNOW_GEOMETRY,'0');
+    assert.strictEqual(S.weatherEnv({},{lighting:'Original',weather:'On',snowgeometry:'On'}).MSPR_SNOW_GEOMETRY,'0');
+    assert.strictEqual(S.weatherEnv({},{lighting:'Enhanced',weather:'On'}).MSPR_WEATHER_ENABLED,'1');
+    assert.strictEqual(S.weatherEnv({},{lighting:'Original',weather:'On'}).MSPR_WEATHER_ENABLED,'0');
+    assert.strictEqual(S.weatherEnv({},{lighting:'Enhanced',weather:'Off'}).MSPR_WEATHER_ENABLED,'0');
+    assert.strictEqual(S.weatherEnv({MSPR_WEATHER_ENABLED:'0'},{lighting:'Enhanced',weather:'On'}).MSPR_WEATHER_ENABLED,'0');
+    const before=fs.readFileSync(cfg,'utf8');
+    assert.ok(S.save(d,{weather:'Off',invalid:'x'}));
+    assert.strictEqual(fs.readFileSync(cfg,'utf8'),before);
+    assert.strictEqual(S.save(d,{weather:'Off'}),null);
+    assert.strictEqual(S.load(d).values.weather,'Off');
+    fs.rmSync(d,{recursive:true,force:true});
+    console.log('enhanced weather opt-in persistence ok');
 }

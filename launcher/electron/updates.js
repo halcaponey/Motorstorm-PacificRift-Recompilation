@@ -119,6 +119,12 @@ async function checkForUpdate({ channel, currentVersion, token, fetchImpl = glob
 }
 
 // ---- the channel choice: <data>\update.json { "channel": "public" | "private" } (no token in it)
+async function checkPublicUpdate(options = {}) {
+    const result = await checkForUpdate({ ...options, channel: 'public', token: null });
+    if (result.status === 'bad-token') return { ...result, status: 'error', message: 'GitHub refused the public update request. Try again later.' };
+    return result;
+}
+
 function readPrefs(file) {
     try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); return { channel: channelOf(j && j.channel) }; }
     catch { return { channel: DEFAULT_CHANNEL }; }
@@ -159,5 +165,5 @@ function tokenStore(file, safeStorage) {
     };
 }
 
-module.exports = { CHANNELS, DEFAULT_CHANNEL, TOKEN_RE, channelOf, parseVersion, compareVersions, selectUpdate, scrub,
+module.exports = { checkPublicUpdate, CHANNELS, DEFAULT_CHANNEL, TOKEN_RE, channelOf, parseVersion, compareVersions, selectUpdate, scrub,
                    checkForUpdate, readPrefs, writePrefs, tokenStore };

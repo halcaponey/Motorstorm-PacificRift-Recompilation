@@ -509,6 +509,16 @@ class Builder {
             }
             try { fs.copyFileSync(path.join(bld, STABLE_EXE), path.join(play, b.exe)); }
             catch (e) { throw new Error(`Cannot copy ${b.exe} (is the game still running?)`); }
+            if (process.platform === 'win32') {
+                // Install the independently drawn game icon in Explorer as well
+                // as the game window. Source/game code sections remain intact.
+                const icon = path.join(__dirname, '..', 'assets', 'game.ico');
+                fs.copyFileSync(icon, path.join(play, 'game.ico'));
+                const script = path.join(__dirname, 'game_icon.ps1').replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
+                const code = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script,
+                    '-Executable', path.join(play, b.exe), '-Icon', path.join(play, 'game.ico')], { log: l => this.log(l) });
+                if (code !== 0) throw new Error('Installing the game icon failed; see the log.');
+            }
         }
         // an earlier launcher's 1.03 exe is removed
         fs.rmSync(path.join(play, 'MotorStormPacificRiftRecomp-103.exe'), { force: true });

@@ -3,24 +3,37 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
-<title>MotorStorm: Pacific Rift</title>
+<title>RiftFoundry</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="rift.css">
+<link rel="stylesheet" href="vehicle-mods.css">
 </head>
 <body>
-<nav>
-  <h1>MotorStorm<span>Pacific Rift</span></h1>
-  <button data-page="play" class="on">Play</button>
-  <button data-page="install">Install</button>
-  <button data-page="settings">Settings</button>
-  <button data-page="textures">HD textures</button>
-  <button data-page="benchmark">Benchmark</button>
-  <button data-page="cheats">Cheats</button>
-  <button data-page="experimental" id="nav-experimental" hidden>Experimental</button>
-  <button data-page="log">Log</button>
-  <div class="nav-foot" id="nav-foot"></div>
-  <div class="nav-update" id="nav-update" title="Settings &gt; Launcher updates"></div>
+<header class="launcher-header">
+  <div class="brandbar">
+    <h1 class="brand"><img src="icon.svg" width="36" height="36" alt=""><span>Rift<span class="brand-accent">Foundry</span></span></h1>
+    <div class="launcher-status"><span id="save-indicator" role="status" aria-live="polite"></span><span class="install-dot" id="nav-foot" role="img" aria-label="Game not installed" title="Game not installed"></span><span class="nav-update" id="nav-update" title="Settings &gt; Launcher updates"></span></div>
+  </div>
+<nav aria-label="Main navigation">
+  <button data-page="play" class="on" aria-current="page"><span class="nav-icon" data-icon="play"></span>Overview</button>
+  <button data-page="savegames"><span class="nav-icon" data-icon="saves"></span>Savegames</button>
+  <button data-page="settings"><span class="nav-icon" data-icon="settings"></span>Settings</button>
+  <button data-page="controls"><span class="nav-icon" data-icon="controls"></span>Controls</button>
+  <button data-page="textures"><span class="nav-icon" data-icon="textures"></span>HD textures</button>
+  <button data-page="mods"><span class="nav-icon" data-icon="mods"></span>Mods</button>
+  <button data-page="install"><span class="nav-icon" data-icon="install"></span>Installation</button>
+  <button data-page="benchmark"><span class="nav-icon" data-icon="benchmark"></span>Benchmark</button>
+  <button data-page="cheats"><span class="nav-icon" data-icon="cheats"></span>Unlocks &amp; cheats</button>
+  <button data-page="experimental" id="nav-experimental" hidden><span class="nav-icon" data-icon="experimental"></span>Experimental</button>
 </nav>
-<main id="page"></main>
+</header>
+<div class="workspace">
+  <main id="page"></main>
+</div>
+<script src="vehicle-mods.js"></script>
+<script src="graphics-presets.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

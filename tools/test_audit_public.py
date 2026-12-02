@@ -73,12 +73,18 @@ class PublicAuditTests(unittest.TestCase):
         png = b"\x89PNG\r\n\x1a\n" + b"\x00\xff" * 64
         self.assertEqual(inspect_blob("launcher/electron/assets/icon.ico", ico), [])
         self.assertEqual(inspect_blob("launcher/electron/assets/icon.png", png), [])
+        self.assertEqual(inspect_blob("launcher/electron/assets/game.ico", ico), [])
+        self.assertEqual(inspect_blob("launcher/electron/assets/game.png", png), [])
         # another name, another folder, the wrong header, an oversized file or an executable stay blocked
         self.assertTrue(inspect_blob("launcher/electron/assets/other.png", png))
         self.assertTrue(inspect_blob("launcher/electron/ui/icon.png", png))
         self.assertTrue(inspect_blob("launcher/electron/assets/icon.png", ico))
         self.assertTrue(inspect_blob("launcher/electron/assets/icon.png", png + b"\x00" * (512 * 1024)))
         self.assertTrue(inspect_blob("launcher/electron/assets/icon.ico", b"MZ" + b"\x00" * 64))
+        self.assertTrue(inspect_blob("launcher/electron/assets/game.png", ico))
+        self.assertTrue(inspect_blob("launcher/electron/assets/game.png", png + b"\x00" * (512 * 1024)))
+        self.assertTrue(inspect_blob("launcher/electron/assets/game.ico", b"MZ" + b"\x00" * 64))
+        self.assertTrue(inspect_blob("launcher/electron/ui/game.png", png))
 
     def test_private_reports_refused_for_release_tree(self):
         script = Path(__file__).resolve().parent / "audit_public.py"

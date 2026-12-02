@@ -6,7 +6,7 @@
 // textures (texpack.py, Real-ESRGAN). The launcher does not decrypt anything and holds no keys.
 // Nothing here carries game content: the game's files, the player's decrypted EBOOT.elf files, the lifted code and
 // the built exe stay on the player's PC.
-const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -38,12 +38,9 @@ const os = require('os');
 const BENCH_DIR = path.join(PLAY, 'benchmark');   // the game's result files, <mode>.json
 const saves = require('./service/saves');   // Import save: the player's PS3 / RPCS3 saves into the port's save folder
 const SAVE_BACKUPS = path.join(PLAY, 'saves', 'backups');
-// Settings > Launcher updates: the Public / Private channel (update.json) and the Private channel's GitHub token, kept
-// only as safeStorage (Windows DPAPI) output in update-token.bin: never in plain text, never logged, never sent to the
-// window (updates.js)
+// Updates always use public releases. Old channel/token preferences are not read.
 const updates = require('./updates');
 const UPDATE_PREFS = () => path.join(app.getPath('userData'), 'update.json');
-const updateTokens = () => updates.tokenStore(path.join(app.getPath('userData'), 'update-token.bin'), safeStorage);
 let lastUpdate = null;   // the last check's result (its release page is the only one 'update:open' opens)
 
 let win = null;
@@ -56,6 +53,34 @@ let packOpts = null;   // its { scale, pbr }
 let collector = null;  // texcollect.py saving every texture from the player's archive (no game running)
 const TEXCOLLECT = RES ? path.join(RES, 'tools', 'texcollect', 'texcollect.py')
                        : path.resolve(__dirname, '..', '..', 'tools', 'texcollect', 'texcollect.py');
+const { VehicleSkins } = require('./service/vehicle_skins');
+const { VehicleMods } = require('./service/vehicle_mods');
+const { VehicleMultiplayer } = require('./service/vehicle_multiplayer');
+function baseVehicleArchive() {
+    const base=gameFiles();if(!base)return null;
+    return [base,path.join(base,'PS3_GAME','USRDIR','MS2.PSARC'),path.join(base,'USRDIR','MS2.PSARC'),path.join(base,'MS2.PSARC')]
+        .find(p=>p.toLowerCase().endsWith('ms2.psarc')&&fs.existsSync(p));
+}
+const vehicleMods = new VehicleMods({root:ROOT,play:PLAY,
+    python:()=>path.join(ROOT,'tools','python','python.exe'),
+    codec:RES?path.join(RES,'tools','vehicle_mods','car_codec.py'):path.resolve(__dirname,'..','..','tools','vehicle_mods','car_codec.py'),
+    archive:baseVehicleArchive,
+    overlay:()=>bench.overlayDir(process.env,readCfg(),PLAY),
+    prepare:async()=>vehicleSkins.prepare()});
+const vehicleSkins = new VehicleSkins({root:ROOT,play:PLAY,
+    python:()=>path.join(ROOT,'tools','python','python.exe'),
+    codec:RES ? path.join(RES,'tools','vehicle_skins','skin_codec.py') : path.resolve(__dirname,'..','..','tools','vehicle_skins','skin_codec.py'),
+    prepare:async()=>{
+        const toolchain=JSON.parse(fs.readFileSync(path.join(RES || path.resolve(__dirname,'..'),'toolchain.json'),'utf8'));
+        await texdeps.ensure({toolchain,toolsDir:path.join(ROOT,'tools'),downloadsDir:path.join(ROOT,'downloads'),need:'collect',
+            say:message=>send('skins',{message}),log:()=>{}});
+    },
+    archive:()=>vehicleMods.effectiveArchive()});
+vehicleSkins.setVehicleProvider(async()=>(await vehicleMods.installedVehicles()).map(v=>({...v,id:v.vehicleId})));
+vehicleMods.setSkins(vehicleSkins);
+const vehicleMultiplayer = new VehicleMultiplayer({root:ROOT,cars:vehicleMods,skins:vehicleSkins});
+// The custom-car loader registers enabled installed sources through
+// vehicleSkins.setVehicleProvider(); skins do not register vehicle identities.
 
 const send = (channel, data) => { if (win && !win.isDestroyed()) win.webContents.send(channel, data); };
 
@@ -117,25 +142,55 @@ function copyBuild(from) {
 // (from play.json), its settings from settings.ini (paths from motorstorm.cfg)
 // (bench.js gameEnv: the same composition for Play and the benchmarks, which add only bench.BENCH_KEYS)
 function startEnv(which, extraEnv = {}) {
-    return bench.gameEnv({ processEnv: process.env, build: buildOf(which), cfg: readCfg(), play: playInfo(), playDir: PLAY }, extraEnv);
+    const env = bench.gameEnv({ processEnv: process.env, build: buildOf(which), cfg: readCfg(), play: playInfo(), playDir: PLAY }, extraEnv);
+    const preferences = settings.load(PLAY);
+    const selected = preferences.values;
+    settings.playerNameEnv(env, preferences.playerName);
+    env.PS3_DEV_SKIP_INTRO = selected.skipintro === 'On' ? '1' : '0';
+    settings.weatherPreviewEnv(env, selected);
+    settings.weatherEnv(env, selected);
+    settings.rainPreviewEnv(env, selected);
+    settings.detailNormalEnv(env, selected, PLAY);
+    settings.ensureDetailNormalAsset(env, PLAY);
+    settings.pomEnv(env, selected, PLAY);
+    settings.headlightEnv(env, selected, PLAY);
+    if (WIN) {
+        env.PS3_LAN_MEDIUS_PYTHON = path.join(ROOT, 'tools', 'python', 'python.exe');
+        env.PS3_LAN_MEDIUS_SCRIPT = RES ? path.join(RES, 'app.asar.unpacked', 'service', 'lan_medius.py')
+                                        : path.join(__dirname, 'service', 'lan_medius.py');
+    }
+    vehicleMods.applyEnv(env);
+    vehicleSkins.applyEnv(env);
+    vehicleMultiplayer.applyEnv(env);
+    return env;
 }
 function startGame(which, extraEnv) {
     const b = buildOf(which);
     const env = startEnv(which, extraEnv);
-    // the launcher's icon for the game window (the game looks for game.ico beside its exe)
-    try { fs.copyFileSync(path.join(__dirname, 'assets', 'icon.ico'), path.join(PLAY, 'game.ico')); } catch { /* no icon */ }
+    // The game has its own matching icon (read beside the executable at startup).
+    try { fs.copyFileSync(path.join(__dirname, 'assets', 'game.ico'), path.join(PLAY, 'game.ico')); } catch { /* no icon */ }
     // the game's own log (stdout and stderr), replaced each run, for reports and tuning
     let out = 'ignore';
     try { out = fs.openSync(path.join(PLAY, 'game.log'), 'w'); } catch { /* read-only folder: no log */ }
     const child = spawn(path.join(PLAY, b.exe), [b.elf], { cwd: PLAY, env, windowsHide: false, stdio: ['ignore', out, out] });
+    vehicleMultiplayer.start();
+    try { vehicleMods.lease(child.pid); } catch(e) { console.error('Vehicle cache lease:', e.message); }
+    try { vehicleSkins.lease(child.pid); } catch (e) { console.error('Skin cache lease:', e.message); }
+    const releaseSkinCache = () => { vehicleMultiplayer.stop();try { vehicleSkins.release(child.pid); vehicleMods.release(child.pid); } catch (e) { console.error('Mod cache release:', e.message); } };
+    child.once('exit', releaseSkinCache);
+    child.once('error', releaseSkinCache);
     if (typeof out === 'number') fs.closeSync(out);
     return child;
 }
-function play(which = 'stable') {
-    if (game || dumper) return { ok: false, message: 'The game is already running.' };
+let startingGame = false;
+async function play(which = 'stable') {
+    if (game || dumper || startingGame) return { ok: false, message: 'The game is already running or starting.' };
     if (svcState && svcState.busy) return { ok: false, message: 'The install is running: wait for it to finish.' };
     if (!buildOf(which)) return { ok: false, message: 'Install the game first (Install page).' };
-    game = startGame(which, {});
+    startingGame = true;
+    try { await vehicleMods.prepareLaunch(); await vehicleSkins.prepareLaunch(); await vehicleMultiplayer.prepareLaunch(); game = startGame(which, {}); }
+    catch (e) { return {ok:false,message:e.message}; }
+    finally { startingGame = false; }
     game.on('exit', code => { game = null; send('game', { running: false, code }); });
     game.on('error', e => { game = null; send('game', { running: false, code: -1, message: e.message }); });
     send('game', { running: true });
@@ -161,12 +216,14 @@ function benchInfo() {
     return { installed: installed(), playing: !!(game || dumper || benchMode), running: benchMode, step: benchStep, modes: bench.MODES, results: benchResults(),
              host: { cpu: (os.cpus()[0] || {}).model || '', ram_bytes: os.totalmem() } };   // fallbacks when the game names none
 }
-function runBench(mode) {
+async function runBench(mode) {
     if (!bench.MODES[mode]) return { ok: false, message: 'Unknown benchmark.' };
-    if (game || dumper || collector) return { ok: false, message: 'The game is already running: close it first.' };
+    if (game || dumper || collector || startingGame) return { ok: false, message: 'The game is already running or starting: close it first.' };
     if (svcState && svcState.busy) return { ok: false, message: 'The install is running: wait for it to finish.' };
     if (!buildOf('stable')) return { ok: false, message: 'Install the game first (Install page).' };
     if (benchMode) return { ok: false, message: 'A benchmark is already running.' };
+    startingGame = true;
+    try { await vehicleMods.prepareLaunch(); await vehicleSkins.prepareLaunch(); await vehicleMultiplayer.prepareLaunch(); } catch(e) { return {ok:false,message:e.message}; } finally { startingGame = false; }
     // the steps (bench.benchSteps: fly = one game run per map, one after the other; race = one run), each run's result
     // in BENCH_DIR\<step file>, the benchmark's own (fly: the maps combined) in BENCH_DIR\<mode>.json
     const out = path.join(BENCH_DIR, `${mode}.json`);
@@ -265,7 +322,7 @@ function gameFiles() {
 // Python runs it, with numpy (its 32-bit colour textures need it; without it they were skipped). It prints its totals.
 function runCollectAll() {
     if (collector) return { ok: false, message: 'Already collecting.' };
-    if (game || dumper) return { ok: false, message: 'Close the game first.' };
+    if (game || dumper || startingGame) return { ok: false, message: 'Close the game first.' };
     const files = gameFiles();
     if (!files || !fs.existsSync(files)) return { ok: false, message: 'The game files are not set: install the game first (or set the disc files folder on the Settings page).' };
     fs.mkdirSync(DUMP, { recursive: true });
@@ -286,7 +343,8 @@ function runCollectAll() {
 // gameEnv), so an import lands where Play's game looks. The last scan stays here: the page names a save by its index.
 let saveScan = [];
 let saveKeys = null;   // the player's save-tool keys (readKeyFolder), for this session only; never written anywhere
-const gamedataRoot = () => startEnv('stable').PS3_GAMEDATA_ROOT;
+// Listing/importing saves must not require preparing enabled vehicle archives.
+const gamedataRoot = () => bench.gameEnv({ processEnv: process.env, build: buildOf('stable'), cfg: readCfg(), play: playInfo(), playDir: PLAY }).PS3_GAMEDATA_ROOT;
 function savesInfo() {
     const root = gamedataRoot();
     return { folder: saves.savedataDir(root), current: saves.currentSaves(root).map(saves.summary), keys: !!saveKeys,
@@ -300,8 +358,8 @@ function saveGuard() {
 
 function createWindow() {
     win = new BrowserWindow({
-        width: 1120, height: 760, minWidth: 920, minHeight: 620, backgroundColor: '#f7ecd7', show: false,
-        title: 'MotorStorm: Pacific Rift',
+        width: 1240, height: 850, minWidth: 920, minHeight: 620, backgroundColor: '#111418', show: false,
+        title: 'RiftFoundry',
         icon: path.join(__dirname, 'assets', 'icon.png'),
         webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
@@ -314,7 +372,7 @@ function createWindow() {
         win.webContents.once('did-finish-load', async () => {
             const wait = ms => new Promise(r => setTimeout(r, ms));
             await wait(2000);
-            for (const page of (process.env.MS_SHOT_PAGES || 'play,install,settings,textures,benchmark,log').split(',')) {
+            for (const page of (process.env.MS_SHOT_PAGES || 'play,savegames,install,settings,textures,benchmark').split(',')) {
                 await win.webContents.executeJavaScript(`show(${JSON.stringify(page)})`);
                 await wait(900);
                 const img = await win.webContents.capturePage();
@@ -328,7 +386,7 @@ function createWindow() {
                     await wait(1500);
                     fs.writeFileSync(path.join(process.env.MS_SHOT, `launcher_${name}.png`), (await win.webContents.capturePage()).toPNG());
                 };
-                await win.webContents.executeJavaScript(`show('play'); window.confirm = () => true; 0`);
+                await win.webContents.executeJavaScript(`show('savegames'); window.confirm = () => true; 0`);
                 await wait(900);
                 await step(`document.querySelector('#save-import').click()`, 'saves_found');
                 if (process.env.MS_SHOT_SAVES_IMPORT)
@@ -340,14 +398,49 @@ function createWindow() {
 }
 
 ipcMain.handle('state', () => ({ dir: PLAY, root: ROOT, installed: installed(), builds: builds(), playing: !!game, dev: DEV, svc: svcState, play: playInfo() }));
+for(const [channel,handler] of Object.entries({
+    'mods:lobby':()=>vehicleMultiplayer.lobby(),
+    'cars:list':async()=>({...await vehicleMods.library(),playing:!!(game||dumper||startingGame)}),
+    'cars:set-enabled':value=>vehicleMods.setEnabled(value),
+    'cars:remove-many':ids=>vehicleMods.removeMany(ids),
+    'cars:import-zips':async()=>{
+        const choice=await dialog.showOpenDialog(win,{title:'Install vehicle ZIPs',properties:['openFile','multiSelections'],filters:[{name:'Vehicle ZIP',extensions:['zip']}]});
+        return choice.canceled?null:vehicleMods.importZips(choice.filePaths,event=>send('cars',event));
+    },
+    'skins:vehicles':()=>vehicleSkins.vehicles(),
+    'skins:paints':id=>vehicleSkins.paints(id),
+    'skins:list':()=>vehicleSkins.list(),
+    'skins:create':value=>vehicleSkins.create(value),
+    'skins:load':id=>vehicleSkins.load(id),
+    'skins:save':value=>vehicleSkins.save(value),
+    'skins:activate':id=>vehicleSkins.activate(id),
+    'skins:disable':id=>vehicleSkins.disable(id),
+    'skins:reset':id=>vehicleSkins.reset(id),
+    'skins:remove':id=>vehicleSkins.remove(id),
+    'skins:export-zip':async id=>{
+        const p=await vehicleSkins.load(id);
+        const choice=await dialog.showSaveDialog(win,{title:'Export vehicle skin',defaultPath:p.name.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_')+'.zip',filters:[{name:'Vehicle skin',extensions:['zip']}]});
+        return choice.canceled?null:vehicleSkins.exportZip(id,choice.filePath);
+    },
+    'skins:import-zip':async()=>{
+        const choice=await dialog.showOpenDialog(win,{title:'Import vehicle skin ZIP',properties:['openFile'],filters:[{name:'Vehicle skin',extensions:['zip']}]});
+        return choice.canceled?null:vehicleSkins.importZip(choice.filePaths[0]);
+    },
+    'skins:open':async id=>{const error=await shell.openPath(vehicleSkins.project(id));if(error)throw Error(error);return null},
+    'skins:import':async id=>{
+        vehicleSkins.project(id);
+        const choice=await dialog.showOpenDialog(win,{title:'Import edited vehicle paint',properties:['openFile'],filters:[{name:'Paint image',extensions:['png','jpg','jpeg']}]});
+        return choice.canceled ? null:vehicleSkins.import(id,choice.filePaths[0]);
+    },
+}))ipcMain.handle(channel,async(_,value)=>{try{if(['cars:set-enabled','cars:remove-many','cars:import-zips'].includes(channel)&&(game||dumper||startingGame))throw Error('Close the game before changing vehicles.');return {ok:true,result:await handler(value)}}catch(e){return {ok:false,message:e.message}}});
 ipcMain.on('svc', (_, cmd) => {
     // a build would replace the exe the game runs from
-    if (cmd && cmd.cmd === 'install' && (game || dumper)) { send('svc', { ev: 'error', message: 'Close the game first.' }); return; }
+    if (cmd && cmd.cmd === 'install' && (game || dumper || startingGame)) { send('svc', { ev: 'error', message: 'Close the game first.' }); return; }
     command(cmd);
 });
 ipcMain.handle('dev:install', async () => {
     if (!DEV) return { ok: false, message: 'Not in this launcher.' };
-    if (game || dumper) return { ok: false, message: 'Close the game first.' };
+    if (game || dumper || startingGame) return { ok: false, message: 'Close the game first.' };
     const r = await dialog.showOpenDialog(win, { title: 'Developer: choose the folder with the built game', properties: ['openDirectory'] });
     if (r.canceled) return { ok: false, message: 'Cancelled.' };
     const e = await dialog.showOpenDialog(win, { title: 'Developer: choose the decrypted EBOOT (.elf) the build was lifted from',
@@ -375,7 +468,7 @@ ipcMain.handle('settings:load', () => settingsState());
 ipcMain.handle('settings:save', (_, patch) => {
     if (game || dumper) return { ok: false, message: 'Close the game first: it reads these settings when it starts.' };
     // the player's settings into settings.ini (labels; the game's own PC Settings page edits the same file)
-    const err = settings.save(PLAY, patch.values || {}, patch.keys || {}, patch.playerName);   // playerName: undefined = unchanged
+    const err = settings.save(PLAY, patch.values || {}, patch.keys || {}, patch.playerName, patch.graphicsPreset);
     if (err) return { ok: false, message: err };
     // paths stay in motorstorm.cfg
     const cfg = {};
@@ -428,7 +521,7 @@ ipcMain.handle('saves:restore', (_, name) => {
     catch (e) { return { ok: false, message: e.message }; }
 });
 ipcMain.handle('textures:collect', () => {
-    if (game || dumper) return { ok: false, message: 'Close the game first.' };
+    if (game || dumper || startingGame) return { ok: false, message: 'Close the game first.' };
     if (!installed()) return { ok: false, message: 'Install the game first.' };
     fs.mkdirSync(DUMP, { recursive: true });
     dumper = startGame('stable', { RSX_TEX_DUMP: DUMP });   // the texture collection runs the stable build
@@ -454,36 +547,12 @@ ipcMain.handle('textures:stop', () => {
     return { ok: true };
 });
 function updateInfo() {
-    const t = updateTokens(), ch = updates.readPrefs(UPDATE_PREFS()).channel;
-    return { version: app.getVersion(), channel: ch, channels: Object.entries(updates.CHANNELS).map(([id, c]) => ({ id, label: c.label, repo: c.repo })),
-             hasToken: t.has(), encryption: t.available(), last: lastUpdate };
+    return { version: app.getVersion(), channel: 'public', repo: updates.CHANNELS.public.repo, last: lastUpdate };
 }
 ipcMain.handle('update:info', () => updateInfo());
-ipcMain.handle('update:channel', (_, ch) => {
-    updates.writePrefs(UPDATE_PREFS(), { channel: ch });
-    lastUpdate = null;
-    return { ok: true, ...updateInfo() };
-});
-// the token comes from the window once and goes straight into safeStorage; only { ok, message } goes back
-ipcMain.handle('update:token', (_, token) => {
-    try { updateTokens().save(token); lastUpdate = null; return { ok: true, ...updateInfo() }; }
-    catch (e) { return { ok: false, message: updates.scrub(e.message, typeof token === 'string' ? token.trim() : ''), ...updateInfo() }; }
-});
-ipcMain.handle('update:forget', () => { updateTokens().clear(); lastUpdate = null; return { ok: true, ...updateInfo() }; });
-// auto: the launcher's own check at start (the Private channel only; Public makes none, as before)
 ipcMain.handle('update:check', async (_, auto) => {
-    const ch = updates.readPrefs(UPDATE_PREFS()).channel;
-    if (auto && ch !== 'private') return { status: 'off', channel: ch };
-    let token = null;
-    if (updates.CHANNELS[ch].token) {
-        const t = updateTokens();
-        token = t.load();
-        if (!token && t.has()) {
-            lastUpdate = { status: 'bad-token', channel: ch, message: 'The stored access token cannot be read on this Windows account. Enter it again under Settings > Launcher updates. No update check was made.' };
-            return lastUpdate;
-        }
-    }
-    lastUpdate = await updates.checkForUpdate({ channel: ch, currentVersion: app.getVersion(), token });
+    if (auto) return { status: 'off', channel: 'public' };
+    lastUpdate = await updates.checkPublicUpdate({ currentVersion: app.getVersion() });
     return lastUpdate;
 });
 ipcMain.handle('update:open', () => {
@@ -494,7 +563,7 @@ ipcMain.handle('update:open', () => {
 ipcMain.handle('open', (_, what) => shell.openPath(
     what === 'textures' ? path.join(PLAY, 'textures') : what === 'saves' ? saves.savedataDir(gamedataRoot()) : what === 'log' ? path.join(ROOT, 'launcher.log') : what === 'root' ? ROOT : PLAY));
 
-app.whenReady().then(() => { fs.mkdirSync(ROOT, { recursive: true }); createWindow(); startService(); });
+app.whenReady().then(() => { fs.mkdirSync(ROOT, { recursive: true }); try { updates.writePrefs(UPDATE_PREFS(), { channel: 'public' }); } catch { /* The source stays public even with read-only preferences. */ } createWindow(); startService(); });
 app.on('before-quit', () => {
     app.isQuitting = true;
     if (game) game.kill();

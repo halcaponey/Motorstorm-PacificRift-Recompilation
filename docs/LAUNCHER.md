@@ -13,6 +13,32 @@ its SHA-256 (`launcher/game.json`), refuses a file that does not match, and uses
 copied out of the player's folder, stored in the launcher's source, committed, uploaded or sent anywhere. Nothing
 decrypted, lifted or keyed is part of the launcher's source snapshot.
 
+## RiftFoundry launcher interface (2026-12-02)
+
+The launcher uses RiftFoundry branding and horizontal navigation. Overview is a compact launch screen;
+Savegames contains progress and import/restore tools. Installation and HD Textures use compact layouts.
+The header shows installation status with a red/green dot; there is no Activity log page or repeated page title.
+
+Mods accepts individual or multiple vehicle ZIPs. Installed custom vehicles can be enabled, disabled and
+removed individually or in bulk; original vehicles cannot be removed. The active limit is 32. Bundled paints
+and stats stay in the vehicle package; there is no manual grid placement or standalone skin editor in this UI.
+The supporting codecs generate private resources locally from the player's supplied disc and packs.
+
+Controls has Keyboard and Wheel tabs. Settings has General, Launcher updates, Multiplayer, Performance,
+Display and Graphics tabs. Graphics separates Look (Original / Enhanced / Cartoon) from quality
+(Low / Medium / High / Ultra / Custom). Advanced graphics controls appear only for Custom.
+Quality does not overwrite the selected look or display/input settings. The default multiplayer name is Sparkplug.
+
+Launcher update checks always use the public repository, without an access token. Saved Private-channel
+preferences normalize to Public at startup; channel and credential controls are removed. Checks are manual.
+Previously stored encrypted credentials are left untouched and unused. This supersedes older update-channel
+instructions below. Optional private raster artwork is not included in this source commit; missing default detail
+normal artwork disables that effect while preserving existing installed or user-specified maps.
+
+**VERIFIED:** launcher source tests and synthetic vehicle ZIP/library tests. Earlier isolated Electron UI checks
+covered navigation, responsive layouts, presets and public-update migration. **PARTIAL:** these source checks
+are separate from native game, multiplayer and hardware acceptance. No build is run for this commit.
+
 ## What an install does
 
 Everything the install makes goes under `MotorStorm\` beside the launcher exe:

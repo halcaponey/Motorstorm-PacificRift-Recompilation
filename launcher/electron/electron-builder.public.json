@@ -1,6 +1,6 @@
 {
   "appId": "io.github.papand7.motorstorm.launcher",
-  "productName": "MotorStorm Pacific Rift",
+  "productName": "RiftFoundry",
   "directories": {
     "output": "../../build/release-0.2.0",
     "buildResources": "build"
@@ -17,9 +17,24 @@
     "package.json"
   ],
   "asarUnpack": [
-    "service/*.py"
+    "service/*.py",
+    "service/*.ps1"
   ],
   "extraResources": [
+    {
+      "from": "../../tools/vehicle_skins",
+      "to": "tools/vehicle_skins",
+      "filter": [
+        "*.py"
+      ]
+    },
+    {
+      "from": "../../tools/texcollect",
+      "to": "tools/texcollect",
+      "filter": [
+        "*.py"
+      ]
+    },
     {
       "from": "../game.json",
       "to": "game.json"
@@ -27,6 +42,24 @@
     {
       "from": "../toolchain.json",
       "to": "toolchain.json"
+    },
+    {
+      "to": "tools/vehicle_mods",
+      "filter": [
+        "*.py"
+      ],
+      "from": "../../tools/vehicle_mods"
+    },
+    {
+      "to": "tools/pcmenu",
+      "filter": [
+        "*.py"
+      ],
+      "from": "../../tools/pcmenu"
+    },
+    {
+      "to": "tools/vehicle_mods/vehicle_selector_pages.h",
+      "from": "../../port-vkgame/vehicle_selector_pages.h"
     }
   ],
   "win": {
@@ -36,7 +69,7 @@
     ]
   },
   "portable": {
-    "artifactName": "MotorStormPacificRift.exe",
-    "unpackDirName": "MotorStormPacificRift"
+    "artifactName": "RiftFoundry.exe",
+    "unpackDirName": "RiftFoundry"
   }
 }

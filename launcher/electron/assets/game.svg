@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="plate" x2="0" y2="1"><stop stop-color="#2a3039"/><stop offset="1" stop-color="#14181e"/></linearGradient>
+    <linearGradient id="forge" x2="0" y2="1"><stop stop-color="#ffb36b"/><stop offset="1" stop-color="#f57335"/></linearGradient>
+  </defs>
+  <rect x="20" y="20" width="472" height="472" rx="108" fill="url(#plate)" stroke="#48505b" stroke-width="4"/>
+  <path d="M94 118h52M94 118v38M418 394h-52M418 394v-38" fill="none" stroke="#ff9659" stroke-width="8"/>
+  <path fill="#f2eee5" fill-rule="evenodd" d="M108 158h103l43 43v59l-33 29 47 65h-65l-42-62v62h-53zm53 48v41h36l9-9v-23l-9-9z"/>
+  <path fill="url(#forge)" d="M283 158h124v49h-70v36h60v48h-60v63h-54z"/>
+  <path d="m259 128-17 32h19l-16 33 37-45h-22l17-20z" fill="#ff9b5b"/>
+  <path d="M169 397h137l24-12" fill="none" stroke="#ff9659" stroke-width="9" stroke-linecap="square"/>
+</svg>
